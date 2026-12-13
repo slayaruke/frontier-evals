@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.gif" width="860"></p>
+
 # 🧪 TokenTax — where frontier models stop seeing letters
 
 **A benchmark of character-level questions in English, Russian and Kyrgyz, and a harness to run it against
