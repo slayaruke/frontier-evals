@@ -17,7 +17,7 @@ ap.add_argument("--model", required=True)
 ap.add_argument("--data", default="data/tokentax.jsonl")
 ap.add_argument("--limit", type=int, default=0)
 ap.add_argument("--max-tokens", type=int, default=24)
-ap.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"], help="hf provider only")
+ap.add_argument("--dtype", default="auto", choices=["auto", "float32", "bfloat16", "float16"], help="hf provider only; auto = fp16 on GPU, fp32 on CPU")
 a = ap.parse_args()
 
 SYSTEM = "You are a careful assistant. Answer with only the requested value, nothing else."
@@ -51,11 +51,17 @@ def ask_hf(prompt):
     import torch
     from transformers import AutoTokenizer, AutoModelForCausalLM
     if not _hf:
+        cuda = torch.cuda.is_available()
+        dt = a.dtype if a.dtype != "auto" else ("float16" if cuda else "float32")
         _hf["tok"] = AutoTokenizer.from_pretrained(a.model)
-        _hf["model"] = AutoModelForCausalLM.from_pretrained(a.model, dtype=getattr(torch, a.dtype)).eval()
+        kw = dict(dtype=getattr(torch, dt))
+        if cuda: kw["device_map"] = "auto"                      # spreads a 7B model over 2×T4 on Kaggle
+        _hf["model"] = AutoModelForCausalLM.from_pretrained(a.model, **kw).eval()
+        _hf["dev"] = next(_hf["model"].parameters()).device
+        print(f"[hf] {a.model} on {_hf['dev']} as {dt}")
     tok, model = _hf["tok"], _hf["model"]
     text = tok.apply_chat_template([{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True)
-    ids = tok(text, return_tensors="pt")
+    ids = tok(text, return_tensors="pt").to(_hf["dev"])
     with torch.no_grad():
         out = model.generate(**ids, max_new_tokens=a.max_tokens, do_sample=False)
     return tok.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True)
